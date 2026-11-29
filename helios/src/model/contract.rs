@@ -1027,8 +1027,10 @@ mod tests {
     fn recipient_syntax_requires_matching_typed_parsers_and_known_identifiers() {
         assert_eq!(ToolParserKind::try_from(7).unwrap(), ToolParserKind::Atem);
         assert_eq!(ReasoningParserKind::try_from(5).unwrap(), ReasoningParserKind::RecipientHeaders);
-        for value in [0, 9, 999] { assert!(ToolParserKind::try_from(value).is_err()); }
-        for value in [0, 7, 999] { assert!(ReasoningParserKind::try_from(value).is_err()); }
+        assert_eq!(ToolParserKind::try_from(9).unwrap(), ToolParserKind::HyArgumentTags);
+        assert_eq!(ReasoningParserKind::try_from(7).unwrap(), ReasoningParserKind::HyThink);
+        for value in [0, 10, 999] { assert!(ToolParserKind::try_from(value).is_err()); }
+        for value in [0, 8, 999] { assert!(ReasoningParserKind::try_from(value).is_err()); }
         let mut syntax = crate::model::testing::metadata().frontend;
         syntax.tools = Some(ToolParser {kind: ToolParserKind::Atem, wrapping_newlines: 0, tag_separator: String::new()});
         assert!(syntax.validate().is_err());
