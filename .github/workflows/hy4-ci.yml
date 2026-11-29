@@ -18,10 +18,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            flare-cli -> target
       - name: Prepare external frontend test fixtures
         run: |
           python -m pip install huggingface-hub==1.33.0
@@ -31,7 +27,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build nasm protobuf-compiler libssl-dev liburing-dev
       - name: Build native serving (flare-cli)
-        run: cargo build --locked --release --manifest-path flare-cli/Cargo.toml
+        run: |
+          cargo build --locked --release --manifest-path flare-cli/Cargo.toml
+          rm -rf flare-cli/target/release
       - name: Test host OS helpers (eos)
         run: cargo test --locked --manifest-path eos/Cargo.toml --target-dir flare-cli/target
       - name: Test native runtime (helios)
