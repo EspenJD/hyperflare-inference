@@ -18,10 +18,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            flare-cli -> target
       - name: Prepare external frontend test fixtures
         run: |
           python -m pip install huggingface-hub==1.33.0
-          python tests/frontend/prepare_templates.py --output "${{ runner.temp }}/flare-test-templates" --recipe gemma4 --recipe glm53 --recipe mimo_v2 --recipe nemotron_h --recipe qwen38 --recipe step5
+          python tests/frontend/prepare_templates.py --output "${{ runner.temp }}/flare-test-templates"
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
@@ -29,18 +33,18 @@ jobs:
       - name: Build native serving (flare-cli)
         run: cargo build --locked --release --manifest-path flare-cli/Cargo.toml
       - name: Test host OS helpers (eos)
-        run: cargo test --locked --release --manifest-path eos/Cargo.toml --target-dir flare-cli/target
+        run: cargo test --locked --manifest-path eos/Cargo.toml --target-dir flare-cli/target
       - name: Test native runtime (helios)
         env:
           FLARE_TEST_TEMPLATE_DIR: ${{ runner.temp }}/flare-test-templates
         run: |
           sudo prlimit --pid $$ --memlock=67108864:67108864
-          cargo test --locked --release --manifest-path helios/Cargo.toml --target-dir flare-cli/target --features runtime-core,server -- --skip packed_combined_budget_keeps_width_one_batches_without_a_useful_packed_shape
+          cargo test --locked --manifest-path helios/Cargo.toml --target-dir flare-cli/target --features runtime-core,server -- --skip packed_combined_budget_keeps_width_one_batches_without_a_useful_packed_shape
       - name: Test native CLI (flare-cli)
         env:
           FLARE_TEST_TEMPLATE_DIR: ${{ runner.temp }}/flare-test-templates
-        run: cargo test --locked --release --manifest-path flare-cli/Cargo.toml
+        run: cargo test --locked --manifest-path flare-cli/Cargo.toml
       - name: Test shared application workflows (flare)
         env:
           FLARE_TEST_TEMPLATE_DIR: ${{ runner.temp }}/flare-test-templates
-        run: cargo test --locked --release --manifest-path flare/Cargo.toml --target-dir flare-cli/target
+        run: cargo test --locked --manifest-path flare/Cargo.toml --target-dir flare-cli/target
