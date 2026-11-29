@@ -630,7 +630,7 @@ pub struct OrbitRun {
 
     /// Favor throughput or output cadence [default: saved group or balanced].
     #[arg(long, value_name = "MODE",
-        value_parser = ["balanced", "throughput"], help_heading = "Serving options")]
+        value_parser = ["balanced", "throughput", "srpt"], help_heading = "Serving options")]
     pub scheduler_policy: Option<String>,
 
     /// Value per terminal retirement in prompt-token units [default: 256].
@@ -835,7 +835,7 @@ pub struct Run {
 
     /// Favor token throughput or balance it with output cadence; both retain token-service fairness.
     #[arg(long, value_name = "MODE", default_value = "balanced",
-        value_parser = ["balanced", "throughput"], help_heading = "Serving options")]
+        value_parser = ["balanced", "throughput", "srpt"], help_heading = "Serving options")]
     pub scheduler_policy: String,
 
     /// Value per terminal retirement in prompt-token units [default: 256].

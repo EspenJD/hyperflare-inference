@@ -23,6 +23,7 @@ pub struct PolicyConfig {
     pub estimate_ttl_ns: u64,
     pub adaptive_verification_alpha: f64,
     pub checkpoint_extra_work_fraction: f64,
+    pub prefill_srpt: bool,
 }
 
 impl Default for PolicyConfig {
@@ -38,6 +39,7 @@ impl Default for PolicyConfig {
             estimate_ttl_ns: 30_000_000_000,
             checkpoint_extra_work_fraction: 0.05,
             adaptive_verification_alpha: 1.0,
+            prefill_srpt: false,
         }
     }
 }
@@ -47,6 +49,12 @@ impl PolicyConfig {
     /// the frequency of output bursts or their age separately.
     pub fn throughput() -> Self {
         Self { delivery_fairness: 0.0, decode_age_price: 0.0, ..Self::default() }
+    }
+
+    /// Finish the shortest remaining prefill prompt first (SRPT, tie-broken by arrival)
+    /// while keeping balanced decode-vs-prefill interleaving.
+    pub fn srpt() -> Self {
+        Self { prefill_srpt: true, ..Self::default() }
     }
 }
 
@@ -491,6 +499,25 @@ impl RequestScheduler {
             value.terminal *= unit;
             value.age_price *= unit;
             age_price += value.age_price;
+        }
+        if self.policy.prefill_srpt {
+            let mut max_pf = 0.0f64;
+            for (slot, entry) in self.slots.iter().enumerate() {
+                if entry.request.as_ref().is_some_and(|r| {
+                    self.request_kind(r).is_some() && r.consumed_tokens < r.prompt_tokens as u64
+                }) {
+                    max_pf = max_pf.max(values[slot].prefill_token);
+                }
+            }
+            if max_pf > 0.0 {
+                for (slot, entry) in self.slots.iter().enumerate() {
+                    if entry.request.as_ref().is_some_and(|r| {
+                        self.request_kind(r).is_some() && r.consumed_tokens < r.prompt_tokens as u64
+                    }) {
+                        values[slot].prefill_token = max_pf;
+                    }
+                }
+            }
         }
         (values, age_price, scale)
     }
@@ -945,9 +972,26 @@ impl RequestScheduler {
         let Some(duration_ns) = self.costs.duration(kind, batch, capacity) else {
             return;
         };
+        let srpt_winner = if kind.is_prefill() && self.policy.prefill_srpt {
+            bits(mask)
+                .filter_map(|slot| {
+                    let r = self.slots[slot].request.as_ref()?;
+                    let rem = (r.prompt_tokens as u64).saturating_sub(r.consumed_tokens);
+                    Some((rem, r.accounting.arrival_ns, slot))
+                })
+                .min()
+                .map(|(_, _, slot)| slot)
+        } else {
+            None
+        };
         let mut offers = [(0usize, 0.0); REQUEST_LANES];
         let mut count = 0;
         for slot in bits(mask) {
+            if let Some(winner) = srpt_winner {
+                if slot != winner {
+                    continue;
+                }
+            }
             let r = self.slots[slot].request.as_ref().unwrap();
             if kind.is_prefill() {
                 let catalog = if kind == GraphKind::ScoredPrefill {

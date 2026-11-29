@@ -306,7 +306,8 @@ impl Bootstrap {
             None => crate::scheduler::PolicyConfig::default(),
             Some(Value::String(value)) if value == "balanced" => crate::scheduler::PolicyConfig::default(),
             Some(Value::String(value)) if value == "throughput" => crate::scheduler::PolicyConfig::throughput(),
-            Some(_) => return Err("scheduler_policy must be balanced or throughput".into()),
+            Some(Value::String(value)) if value == "srpt" => crate::scheduler::PolicyConfig::srpt(),
+            Some(_) => return Err("scheduler_policy must be balanced, throughput, or srpt".into()),
         };
         for (name, coefficient) in [
             ("scheduler_terminal_value", &mut scheduling_policy.terminal_value),
