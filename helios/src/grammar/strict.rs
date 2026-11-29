@@ -1479,6 +1479,9 @@ impl GrammarCompiler {
             ToolParserKind::GlmArgumentTags => {
                 self.compile_strict_glm(answer_constraint, envelope, plan, presentation)
             }
+            ToolParserKind::HyArgumentTags => {
+                self.compile_strict_hy(answer_constraint, envelope, plan, presentation)
+            }
             other => Err(grammar_err(format!(
                 "strict function tool schemas are not supported for {other:?} tool syntax"
             ))),
@@ -2419,6 +2422,163 @@ impl GrammarCompiler {
             rg.name = Some("glm_reasoning".into());
             subgrammars.push(rg);
             rules.push_str(&format!("start: @glm_reasoning ws {body_branches} ws\n"));
+        } else {
+            rules.push_str(&format!("start: ws {body_branches} ws\n"));
+        }
+        self.finish_composed(rules, subgrammars)
+    }
+
+
+    fn compile_strict_hy(
+        &self,
+        answer_constraint: Option<AnswerConstraint<'_>>,
+        envelope: &OutputEnvelope,
+        plan: &ToolGrammarPlan,
+        mut presentation: Option<&mut crate::output::tagged::OutputConfig>,
+    ) -> Result<RequestGrammar> {
+        let mut rules = String::from("HY_WS1: /\\s+/\nws: HY_WS1?\n");
+        let mut subgrammars = Vec::new();
+        let has_structured_answer =
+            self.prepare_answer_subgrammar(answer_constraint, true, &mut subgrammars)?;
+        if !has_structured_answer {
+            push_tagged_answer(&mut subgrammars, r"<tool_calls:opensource>");
+        }
+
+        let mut call_alts = Vec::new();
+        for (t_idx, tool) in plan.tools.iter().enumerate() {
+            if let Some(schema) = &tool.strict_schema {
+                let empty = Map::new();
+                let props = schema
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .unwrap_or(&empty);
+                let mut hints =
+                    wire_hints(presentation.as_deref_mut(), &tool.name, !props.is_empty())?;
+                let mut param_seq = Vec::with_capacity(props.len());
+                for (p_idx, (prop_name, prop_schema)) in props.iter().enumerate() {
+                    let open_lit = serde_json::to_string(&format!(
+                        "<arg_key:opensource>{prop_name}</arg_key:opensource><arg_value:opensource>"
+                    ))
+                    .unwrap();
+                    let pname = format!("hy_param_{t_idx}_{p_idx}");
+                    match split_top_property(schema, prop_schema) {
+                        SplitBranches::Pure {
+                            string_branch: Some(sb),
+                            nonstring_branch: None,
+                        } => {
+                            set_wire_hint(&mut hints, prop_name, prop_schema, true);
+                            let s_sub = format!("hy_s_{t_idx}_{p_idx}");
+                            let g = build_raw_string_with_close_subgrammar(
+                                &tool.name,
+                                s_sub.clone(),
+                                &sb,
+                                ParameterClose::Text("</arg_value:opensource>"),
+                                &["</arg_value:opensource>", "</tool_call:opensource>", "</tool_calls:opensource>"],
+                            )?;
+                            subgrammars.push(g);
+                            rules.push_str(&format!("{pname}: {open_lit} @{s_sub}\n"));
+                        }
+                        SplitBranches::Pure {
+                            string_branch: None,
+                            nonstring_branch: Some(nb),
+                        } => {
+                            set_wire_hint(&mut hints, prop_name, prop_schema, false);
+                            let j_ref = push_json_param_subgrammar(
+                                &mut subgrammars,
+                                format!("hy_j_{t_idx}_{p_idx}"),
+                                schema,
+                                &nb,
+                            );
+                            rules.push_str(&format!(
+                                "{pname}: {open_lit} {j_ref} \"</arg_value:opensource>\"\n"
+                            ));
+                        }
+                        _ => {
+                            return Err(grammar_err(format!(
+                                "strict tool {:?} property {prop_name:?} mixes string and non-string types, which is ambiguous in Hy4 argument-tag syntax",
+                                tool.name
+                            )));
+                        }
+                    }
+                    param_seq.push(pname);
+                }
+                let cname = format!("hy_call_{t_idx}");
+                let nlit = serde_json::to_string(&tool.name).unwrap();
+                if param_seq.is_empty() {
+                    rules.push_str(&format!(
+                        "{cname}: \"<tool_call:opensource>\" ws {nlit} ws \"</tool_call:opensource>\"\n"
+                    ));
+                } else {
+                    rules.push_str(&format!(
+                        "{cname}: \"<tool_call:opensource>\" ws {nlit} ws {} ws \"</tool_call:opensource>\"\n",
+                        param_seq.join(" ws ")
+                    ));
+                }
+                call_alts.push(cname);
+            } else {
+                let nlit = serde_json::to_string(&tool.name).unwrap();
+                call_alts.push(format!("(\"<tool_call:opensource>\" ws {nlit} @hy_free_tail)"));
+            }
+        }
+
+        if plan.tools.iter().any(|t| t.strict_schema.is_none()) || plan.allow_undeclared {
+            let mut fg = GrammarWithLexer::from_lark(
+                "ws: /[ \\t\\r\\n]*/\n\
+                 HY_FREE_KEY: (/[^<]+/ & ~(/.*<\\/arg_key:opensource>.*/))\n\
+                 HY_FREE_BODY: (/(?s:.*)/ & ~(/(?s:.*)/ (\"</arg_value:opensource>\" | \"</tool_call:opensource>\") /(?s:.*)/))\n\
+                 hy_free_val[suffix=\"</arg_value:opensource>\"]: HY_FREE_BODY\n\
+                 hy_free_arg: \"<arg_key:opensource>\" HY_FREE_KEY \"</arg_key:opensource>\" ws \"<arg_value:opensource>\" hy_free_val\n\
+                 start: (ws hy_free_arg)* ws \"</tool_call:opensource>\"\n"
+                    .to_owned(),
+            );
+            fg.name = Some("hy_free_tail".into());
+            subgrammars.push(fg);
+        }
+        let mut all_declared = Vec::new();
+        for tool in &plan.tools {
+            let lit = serde_json::to_string(&tool.name).unwrap();
+            if !all_declared.contains(&lit) {
+                all_declared.push(lit);
+            }
+        }
+        if all_declared.is_empty() {
+            rules.push_str("HY_UNDECLARED_NAME: /[^<>\\s]+/\n");
+        } else {
+            rules.push_str(&format!(
+                "HY_UNDECLARED_NAME: (/[^<>\\s]+/ & ~({}))\n",
+                all_declared.join(" | ")
+            ));
+        }
+        if plan.allow_undeclared {
+            call_alts.push("(\"<tool_call:opensource>\" ws HY_UNDECLARED_NAME @hy_free_tail)".into());
+        }
+
+        rules.push_str(&format!("hy_call: {}\n", call_alts.join(" | ")));
+        let tail_calls = if plan.single_call { "" } else { " (ws hy_call)*" };
+        rules.push_str(&format!(
+            "tools: \"<tool_calls:opensource>\" ws hy_call{tail_calls} ws \"</tool_calls:opensource>\"\n"
+        ));
+
+        let body_branches = if has_structured_answer {
+            if plan.require_call {
+                "tools".to_owned()
+            } else {
+                "(@answer | tools)".to_owned()
+            }
+        } else if plan.require_call {
+            "(@plain_answer ws)? tools".to_owned()
+        } else {
+            "@plain_answer (ws tools)?".to_owned()
+        };
+
+        if let Some(end) = envelope.reasoning_end {
+            let mut rg = GrammarWithLexer::from_lark(format!(
+                "{}start: reasoning\n",
+                self.region("reasoning", end)
+            ));
+            rg.name = Some("hy_reasoning".into());
+            subgrammars.push(rg);
+            rules.push_str(&format!("start: @hy_reasoning ws {body_branches} ws\n"));
         } else {
             rules.push_str(&format!("start: ws {body_branches} ws\n"));
         }

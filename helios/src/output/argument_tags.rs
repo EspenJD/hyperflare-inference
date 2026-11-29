@@ -20,6 +20,94 @@ use crate::output::tagged::{OutputConfig, TaggedOutput};
 pub(crate) const ARGUMENT_MARKERS: [&str; 4] =
     ["<arg_key>", "</arg_key>", "<arg_value>", "</arg_value>"];
 
+/// Argument markers used by Hy4-flash (`HY_ARGUMENT_TAGS`).
+pub(crate) const HY_ARGUMENT_MARKERS: [&str; 4] = [
+    "<arg_key:opensource>",
+    "</arg_key:opensource>",
+    "<arg_value:opensource>",
+    "</arg_value:opensource>",
+];
+
+fn parse_tagged_call(
+    body: &str,
+    tools: &[Value],
+    markers: [&str; 4],
+    dialect: &str,
+    eos: bool,
+) -> Result<Option<(String, String)>> {
+    let [key_open, key_close, val_open, val_close] = markers;
+    let body = body.trim();
+    let split = body.find(key_open).unwrap_or(body.len());
+    let name = body[..split].trim();
+    if name.is_empty() {
+        return Err("tool function name is empty".into());
+    }
+    if eos && name.chars().any(|c| c == '<' || c == '>' || c.is_whitespace()) {
+        return Err(format!("incomplete {dialect} tool call").into());
+    }
+    let mut rest = &body[split..];
+    let function = tools
+        .iter()
+        .filter_map(|tool| tool.get("function"))
+        .find(|function| function.get("name").and_then(Value::as_str) == Some(name));
+    let strict = function.is_some_and(|f| f["strict"].as_bool() == Some(true));
+    if eos && strict {
+        return Err(format!("incomplete strict {dialect} tool call").into());
+    }
+    if eos && rest.trim().is_empty() {
+        return Err(format!("incomplete {dialect} tool call").into());
+    }
+    let parameters = function.and_then(|function| function.get("parameters"));
+    let properties = parameters
+        .and_then(|parameters| parameters.get("properties"))
+        .and_then(Value::as_object);
+    let additional_properties = parameters
+        .and_then(|parameters| parameters.get("additionalProperties"))
+        .filter(|v| v.is_object() || v.as_bool() == Some(true));
+    let mut arguments = RawArguments::new();
+    while !rest.trim().is_empty() {
+        let key = rest
+            .trim_start()
+            .strip_prefix(key_open)
+            .ok_or_else(|| format!("{dialect} tool call requires an argument key"))?;
+        let (key, tail) = key
+            .split_once(key_close)
+            .ok_or_else(|| format!("unterminated {dialect} argument key"))?;
+        if key.is_empty() || arguments.contains_key(key) {
+            return Err(format!("{dialect} argument names must be nonempty and unique").into());
+        }
+        let value = tail
+            .trim_start()
+            .strip_prefix(val_open)
+            .ok_or_else(|| format!("{dialect} argument requires a value tag"))?;
+        let schema = properties
+            .and_then(|p| p.get(key))
+            .or(additional_properties);
+        let Ok(container) =
+            super::tagged::container_parameter(value, schema.filter(|_| strict))
+        else {
+            return Ok(None);
+        };
+        if let Some((parsed, remaining)) = container
+            && let Some(next) = remaining.strip_prefix(val_close)
+        {
+            arguments.insert(key.to_owned(), parsed);
+            rest = next;
+            continue;
+        }
+        let (value, tail) = value
+            .split_once(val_close)
+            .ok_or_else(|| format!("unterminated {dialect} argument value"))?;
+        if let Some(raw_json) = strict_nonstring_raw(value, schema.filter(|_| strict)) {
+            arguments.insert(key.to_owned(), raw_json);
+        } else {
+            arguments.insert_value(key.to_owned(), &parameter_value(value, schema)?)?;
+        }
+        rest = tail;
+    }
+    Ok(Some((name.to_owned(), arguments.to_json_string()?)))
+}
+
 pub struct ArgumentTags;
 impl ArgumentTags {
     fn parse_body(
@@ -27,76 +115,7 @@ impl ArgumentTags {
         tools: &[Value],
         eos: bool,
     ) -> Result<Option<Vec<(String, String)>>> {
-        let body = body.trim();
-        let split = body.find("<arg_key>").unwrap_or(body.len());
-        let name = body[..split].trim();
-        if name.is_empty() {
-            return Err("tool function name is empty".into());
-        }
-        if eos && name.chars().any(|c| c == '<' || c == '>' || c.is_whitespace()) {
-            return Err("incomplete GLM tool call".into());
-        }
-        let mut rest = &body[split..];
-        let function = tools
-            .iter()
-            .filter_map(|tool| tool.get("function"))
-            .find(|function| function.get("name").and_then(Value::as_str) == Some(name));
-        let strict = function.is_some_and(|f| f["strict"].as_bool() == Some(true));
-        if eos && strict {
-            return Err("incomplete strict GLM tool call".into());
-        }
-        if eos && rest.trim().is_empty() {
-            return Err("incomplete GLM tool call".into());
-        }
-        let parameters = function.and_then(|function| function.get("parameters"));
-        let properties = parameters
-            .and_then(|parameters| parameters.get("properties"))
-            .and_then(Value::as_object);
-        let additional_properties = parameters
-            .and_then(|parameters| parameters.get("additionalProperties"))
-            .filter(|v| v.is_object() || v.as_bool() == Some(true));
-        let mut arguments = RawArguments::new();
-        while !rest.trim().is_empty() {
-            let key = rest
-                .trim_start()
-                .strip_prefix("<arg_key>")
-                .ok_or("GLM tool call requires an argument key")?;
-            let (key, tail) = key
-                .split_once("</arg_key>")
-                .ok_or("unterminated GLM argument key")?;
-            if key.is_empty() || arguments.contains_key(key) {
-                return Err("GLM argument names must be nonempty and unique".into());
-            }
-            let value = tail
-                .trim_start()
-                .strip_prefix("<arg_value>")
-                .ok_or("GLM argument requires a value tag")?;
-            let schema = properties
-                .and_then(|p| p.get(key))
-                .or(additional_properties);
-            let Ok(container) =
-                super::tagged::container_parameter(value, schema.filter(|_| strict))
-            else {
-                return Ok(None);
-            };
-            if let Some((parsed, remaining)) = container
-                && let Some(next) = remaining.strip_prefix("</arg_value>")
-            {
-                arguments.insert(key.to_owned(), parsed);
-                rest = next;
-                continue;
-            }
-            let (value, tail) = value
-                .split_once("</arg_value>")
-                .ok_or("unterminated GLM argument value")?;
-            if let Some(raw_json) = strict_nonstring_raw(value, schema.filter(|_| strict)) {
-                arguments.insert(key.to_owned(), raw_json);
-            } else {
-                arguments.insert_value(key.to_owned(), &parameter_value(value, schema)?)?;
-            }
-            rest = tail;
-        }
-        Ok(Some(vec![(name.to_owned(), arguments.to_json_string()?)]))
+        Ok(parse_tagged_call(body, tools, ARGUMENT_MARKERS, "GLM", eos)?.map(|call| vec![call]))
     }
 }
 impl ToolDialect for ArgumentTags {
@@ -139,6 +158,45 @@ impl ToolDialect for ArgumentTags {
         } else {
             Some(false)
         }
+    }
+}
+
+pub struct HyArgumentTags;
+impl ToolDialect for HyArgumentTags {
+    const NAME: &'static str = "Hy4";
+    const TRIM_NEWLINES: bool = false;
+    const OPEN: &'static str = "<tool_calls:opensource>";
+    const CLOSE: &'static str = "</tool_calls:opensource>";
+    const FUNCTION: Option<(&'static str, &'static str)> =
+        Some(("<tool_call:opensource>", "</tool_call:opensource>"));
+
+    fn parse(body: &str, tools: &[Value]) -> Result<Vec<(String, String)>> {
+        Self::parse_candidate(body, tools)?.ok_or_else(|| "incomplete JSON argument".into())
+    }
+    fn parse_candidate(body: &str, tools: &[Value]) -> Result<Option<Vec<(String, String)>>> {
+        let mut rest = body.trim();
+        if rest.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let mut calls = Vec::new();
+        while !rest.is_empty() {
+            let (call_body, tail) = if let Some(inner) = rest.strip_prefix("<tool_call:opensource>") {
+                let Some((call_body, tail)) = inner.split_once("</tool_call:opensource>") else {
+                    return Ok(None);
+                };
+                (call_body, tail.trim_start())
+            } else if let Some((call_body, tail)) = rest.split_once("</tool_call:opensource>") {
+                (call_body, tail.trim_start())
+            } else {
+                (rest, "")
+            };
+            let Some(call) = parse_tagged_call(call_body, tools, HY_ARGUMENT_MARKERS, "Hy4", false)? else {
+                return Ok(None);
+            };
+            calls.push(call);
+            rest = tail;
+        }
+        Ok(Some(calls))
     }
 }
 
@@ -743,5 +801,137 @@ mod tests {
                 "extra": ["from_additional"]
             })
         );
+    }
+
+
+    #[test]
+    fn hy4_argument_tags_stream_reasoning_multiple_and_bare_calls() {
+        let mut syntax = crate::model::testing::metadata().frontend;
+        syntax.tools = Some(crate::model::contract::ToolParser {
+            kind: crate::model::contract::ToolParserKind::HyArgumentTags,
+            wrapping_newlines: 0,
+            tag_separator: String::new(),
+        });
+        syntax.reasoning = Some(crate::model::contract::ReasoningParser {
+            kind: crate::model::contract::ReasoningParserKind::HyThink,
+            open: "<think:opensource>".into(),
+            close: "</think:opensource>".into(),
+            wrapping_newlines: 0,
+            terminal_markers: vec!["<tool_calls:opensource>".into()],
+        });
+        let declared = crate::output::OutputPipeline::declared_markers(&syntax);
+        assert!(HY_ARGUMENT_MARKERS.iter().all(|tag| declared.contains(tag)), "{declared:?}");
+        assert!(declared.contains(&"<tool_calls:opensource>"));
+        assert!(declared.contains(&"<tool_call:opensource>"));
+        assert!(declared.contains(&"</think:opensource>"));
+
+        let segments: &[(Option<u32>, &str)] = &[
+            (None, "plan step"),
+            (Some(120030), "</think:opensource>"),
+            (None, "Checking.<tool_calls:opensource><tool_call:opensource>run<arg_key:opensource>text</arg_key:opensource><arg_value:opensource>hi</arg_value:opensource><arg_key:opensource>count</arg_key:opensource><arg_value:opensource>3</arg_value:opensource></tool_call:opensource><tool_call:opensource>run</tool_call:opensource></tool_calls:opensource>"),
+        ];
+        for chunk_len in [1usize, 5, 17, 1024] {
+            let mut parser = crate::output::OutputPipeline::new(crate::output::OutputConfig {
+                syntax: syntax.clone(),
+                control_tokens: vec![
+                    (120029, "<think:opensource>".into()),
+                    (120030, "</think:opensource>".into()),
+                ],
+                content: config(),
+            });
+            let mut output = Accumulator::new("hy4".into());
+            for &(tok, seg) in segments {
+                if let Some(id) = tok {
+                    output.apply(parser.push(Input::Token(id)).unwrap()).unwrap();
+                }
+                let mut i = 0;
+                while i < seg.len() {
+                    let mut end = (i + chunk_len).min(seg.len());
+                    while !seg.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    output.apply(parser.push(Input::Text(&seg[i..end])).unwrap()).unwrap();
+                    i = end;
+                }
+            }
+            output.apply(parser.finish(Termination::Eos).unwrap()).unwrap();
+            output.finish().unwrap();
+            let msg = output.message();
+            assert_eq!(msg["reasoning_content"], "plan step", "chunk={chunk_len}");
+            assert_eq!(msg["content"], "Checking.", "chunk={chunk_len}");
+            let calls = msg["tool_calls"].as_array().unwrap();
+            assert_eq!(calls.len(), 2, "chunk={chunk_len}");
+            assert_eq!(calls[0]["function"]["name"], "run");
+            assert_eq!(
+                serde_json::from_str::<Value>(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap(),
+                json!({"text": "hi", "count": 3})
+            );
+            assert_eq!(calls[1]["function"]["name"], "run");
+            assert_eq!(calls[1]["function"]["arguments"], "{}");
+        }
+    }
+
+    #[test]
+    fn hy4_real_chat_template_compiles_and_renders_when_present() {
+        let tpl_path = std::path::Path::new("/models/hy4/chat_template.jinja");
+        let tok_path = std::path::Path::new("/models/hy4/tokenizer.json");
+        if !tpl_path.exists() || !tok_path.exists() {
+            return;
+        }
+        use sha2::{Digest, Sha256};
+        let asset = |p: &std::path::Path| {
+            let bytes = std::fs::read(p).unwrap();
+            crate::frontend::Asset {
+                path: p.to_path_buf(),
+                sha256: format!("{:x}", Sha256::digest(&bytes)),
+                range: None,
+            }
+        };
+        let settings = crate::frontend::FrontendSettings {
+            prompt_encoder: crate::frontend::PromptEncoder::Jinja,
+            image_placeholder_token_id: None,
+            tokenizer: crate::frontend::TokenizerSettings {
+                bos_token: Some("<｜hy_start:opensource｜>".into()),
+                eos_token: Some("<｜hy_end:opensource｜>".into()),
+                ..Default::default()
+            },
+            eos_token_ids: vec![120025],
+            template_encoding: crate::frontend::TemplateEncoding::Text,
+            #[cfg(feature = "images")]
+            image: None,
+        };
+        let raw_tpl = std::fs::read_to_string(tpl_path).unwrap();
+        let annotated = raw_tpl.replacen(
+            "{%- if add_generation_prompt %}",
+            "{%- mark -%}{%- if add_generation_prompt %}",
+            1,
+        ).replacen(
+            "{%- endfor %}",
+            "{%- mark -%}{%- endfor %}",
+            1,
+        );
+        let tmp_tpl = std::env::temp_dir().join("hy4_chat_template_marked.jinja");
+        std::fs::write(&tmp_tpl, &annotated).unwrap();
+        let frontend = crate::frontend::Frontend::load(
+            crate::frontend::FrontendAssets {
+                tokenizer: asset(tok_path),
+                tokens: settings.tokenizer.clone(),
+                chat_template: Some(asset(&tmp_tpl)),
+            },
+            serde_json::Map::new(),
+        )
+        .unwrap();
+        let msgs = vec![json!({"role": "user", "content": "Hi"})];
+        let mut opts = serde_json::Map::new();
+        opts.insert("add_generation_prompt".into(), json!(true));
+        opts.insert("reasoning_effort".into(), json!("no_think"));
+        let r_no = frontend.render_chat(&msgs, &opts).unwrap();
+        assert!(r_no.text.ends_with("<think:opensource></think:opensource>"), "no_think: {}", r_no.text);
+        opts.insert("reasoning_effort".into(), json!("high"));
+        let r_hi = frontend.render_chat(&msgs, &opts).unwrap();
+        assert!(r_hi.text.ends_with("<think:opensource>"), "high: {}", r_hi.text);
+        opts.insert("tools".into(), json!([{"type": "function", "function": {"name": "ping", "description": "Ping", "parameters": {"type": "object", "properties": {"host": {"type": "string"}}}}}]));
+        let r_tools = frontend.render_chat(&msgs, &opts).unwrap();
+        assert!(r_tools.text.contains("ping"), "tools: {}", r_tools.text);
     }
 }

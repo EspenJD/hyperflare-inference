@@ -64,8 +64,8 @@ contract_enum!(ValueSource {
 });
 contract_enum!(InputIndexing { Scalar = 1, SubmissionRow = 2, RequestRow = 3, PackedToken = 4, ActiveRow = 5 });
 contract_enum!(StateAccessKind { Read = 1, Write = 2, ReadWrite = 3 });
-contract_enum!(ToolParserKind { QwenCoder = 1, GlmArgumentTags = 2, Dsml = 3, Xtml = 4, MiniMaxXml = 5, GemmaCall = 6, Atem = 7, TmlJson = 8 });
-contract_enum!(ReasoningParserKind { ThinkTags = 1, XtmlThink = 2, MmThink = 3, ChannelThought = 4, RecipientHeaders = 5, ContentHeaders = 6 });
+contract_enum!(ToolParserKind { QwenCoder = 1, GlmArgumentTags = 2, Dsml = 3, Xtml = 4, MiniMaxXml = 5, GemmaCall = 6, Atem = 7, TmlJson = 8, HyArgumentTags = 9 });
+contract_enum!(ReasoningParserKind { ThinkTags = 1, XtmlThink = 2, MmThink = 3, ChannelThought = 4, RecipientHeaders = 5, ContentHeaders = 6, HyThink = 7 });
 contract_enum!(ImagePreparationKind { Qwen = 1, Mimo = 2, Deepseek = 3, Moonvit = 4, Step = 5, Radio = 6, DeepseekRowMajor = 7, Glm = 8, PatchMerge = 9, PaddedGrid = 10 });
 contract_enum!(ImageLayoutKind { Qwen = 1, Mimo = 2, Deepseek = 3, Moonvit = 4, Step = 5, Radio = 6, DeepseekRowMajor = 7, Glm = 8, Bracketed = 9, ClassToken = 10 });
 contract_enum!(GraphOperation { Init = 1, Restore = 2, Snapshot = 3, Prefill = 4, Decode = 5, Resume = 6, Vision = 7, Speculative = 8, Mixed = 9, ScoredPrefill = 12, TerminalPrefill = 14 });
@@ -905,10 +905,12 @@ impl FrontendContract {
                 ReasoningParserKind::ChannelThought => ("<|channel>thought", "<channel|>"),
                 ReasoningParserKind::RecipientHeaders => ("<|start|>assistant to=self<|message|>", "<|eom|>"),
                 ReasoningParserKind::ContentHeaders => ("<|content_thinking|>", "<|end_message|>"),
+                ReasoningParserKind::HyThink => ("<think:opensource>", "</think:opensource>"),
             };
             let tool_open = self.tools.as_ref().and_then(|tool| match tool.kind {
                 ToolParserKind::QwenCoder | ToolParserKind::GlmArgumentTags => Some("<tool_call>"),
                 ToolParserKind::GemmaCall => Some("<|tool_call>"),
+                ToolParserKind::HyArgumentTags => Some("<tool_calls:opensource>"),
                 _ => None,
             });
             if reasoning.open != open
@@ -1178,10 +1180,13 @@ mod tests {
     fn reasoning_terminal_markers_follow_the_declared_tool_opener() {
         let think = (ReasoningParserKind::ThinkTags, "<think>", "</think>");
         let channel = (ReasoningParserKind::ChannelThought, "<|channel>thought", "<channel|>");
+        let hy_think = (ReasoningParserKind::HyThink, "<think:opensource>", "</think:opensource>");
         let bare = (ReasoningParserKind::ChannelThought, "<|channel>", "<channel|>");
         for (tool, (kind, open, close), marker, valid) in [
             (ToolParserKind::QwenCoder, think, "<tool_call>", true),
             (ToolParserKind::GlmArgumentTags, think, "<tool_call>", true),
+            (ToolParserKind::HyArgumentTags, hy_think, "<tool_calls:opensource>", true),
+            (ToolParserKind::HyArgumentTags, hy_think, "<tool_call>", false),
             (ToolParserKind::GemmaCall, channel, "<|tool_call>", true),
             (ToolParserKind::GemmaCall, think, "<|tool_call>", true),
             (ToolParserKind::GemmaCall, channel, "<tool_call>", false),

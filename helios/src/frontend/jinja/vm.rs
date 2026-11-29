@@ -1256,6 +1256,38 @@ fn method_value<'a>(
             };
             Ok(Value::list(parts))
         }
+        "format" => {
+            let mut out = String::new();
+            let mut rest = text;
+            let mut next_pos = 0usize;
+            while let Some(open) = rest.find('{') {
+                out.push_str(&rest[..open]);
+                let after = &rest[open + 1..];
+                if let Some(tail) = after.strip_prefix('{') {
+                    out.push('{');
+                    rest = tail;
+                    continue;
+                }
+                let Some(close) = after.find('}') else {
+                    return Err(Error::new("unclosed format placeholder"));
+                };
+                let key = &after[..close];
+                let val = if key.is_empty() {
+                    let i = next_pos;
+                    next_pos += 1;
+                    args.get(i)
+                } else if let Ok(i) = key.parse::<usize>() {
+                    args.get(i)
+                } else {
+                    kw.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+                }
+                .ok_or_else(|| Error::new(format!("missing format argument {key}")))?;
+                out.push_str(&val.text());
+                rest = &after[close + 1..];
+            }
+            out.push_str(&rest.replace("}}", "}"));
+            Ok(Value::string(out))
+        }
         "replace" | "lower" | "upper" | "capitalize" => filter(name, v, args, kw, false),
         _ => Err(Error::new(format!("unknown string method {name}"))),
     }
