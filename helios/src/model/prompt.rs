@@ -64,6 +64,9 @@ pub fn prepare_image_inputs(
         Some(ImageLayoutKind::Qwen) => crate::frontend::images::layouts::qwen::prepare_input(
             frontend, processor, rendered, &images,
         )?,
+        Some(ImageLayoutKind::Hy4) => crate::frontend::images::layouts::hy4::prepare_input(
+            processor, rendered, &images,
+        )?,
         Some(ImageLayoutKind::Moonvit) => crate::frontend::images::layouts::moonvit::prepare_input(
             frontend, processor, rendered, &images,
         )?,

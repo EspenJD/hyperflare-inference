@@ -14,6 +14,7 @@ mod deepseek_row_major;
 pub(crate) mod layouts;
 mod mimo;
 mod glm;
+mod hy4;
 mod moonvit;
 mod orientation;
 mod conditioned;
@@ -299,6 +300,7 @@ pub enum ImageSettings {
     Radio {},
     Glm {},
     PaddedGrid {},
+    Hy4 {},
 }
 
 /// The text that stands for an image in a RADIO prompt.
@@ -325,6 +327,7 @@ impl ImageSettings {
             Self::Radio {} => ImagePreparationKind::Radio,
             Self::Glm {} => ImagePreparationKind::Glm,
             Self::PaddedGrid {} => ImagePreparationKind::PaddedGrid,
+            Self::Hy4 {} => ImagePreparationKind::Hy4,
         }
     }
 }
@@ -381,6 +384,7 @@ enum Profile {
     Radio,
     Glm,
     PaddedGrid,
+    Hy4,
 }
 
 impl ImageProcessor {
@@ -414,6 +418,7 @@ impl ImageProcessor {
             ImageSettings::Radio {} => Profile::Radio,
             ImageSettings::Glm {} => Profile::Glm,
             ImageSettings::PaddedGrid {} => Profile::PaddedGrid,
+            ImageSettings::Hy4 {} => Profile::Hy4,
             ImageSettings::Mimo(settings) => Profile::MiMo(mimo::load(&settings, limits)?),
             ImageSettings::PatchMerge(settings) => Profile::PatchMerge(patch_merge::Processor::load(settings, limits)?),
             ImageSettings::Qwen(settings) => {
@@ -433,7 +438,7 @@ impl ImageProcessor {
         hash.update((image.height as u64).to_le_bytes());
         hash.update(&image.pixels);
         // MoonViT resizes retained alpha and CMYK planes; the padded grid composites alpha.
-        if matches!(self.profile, Profile::Moonvit | Profile::PaddedGrid) {
+        if matches!(self.profile, Profile::Moonvit | Profile::PaddedGrid | Profile::Hy4) {
             hash.update([u8::from(image.nearest_resize)]);
             for channel in [&image.alpha, &image.cmyk] {
                 hash.update([u8::from(channel.is_some())]);
@@ -538,7 +543,7 @@ impl ImageProcessor {
         // ignores RGB tRNS keys.
         let retain_alpha = match self.profile {
             Profile::Moonvit => info.color_type != png::ColorType::Rgb,
-            Profile::PaddedGrid => true,
+            Profile::PaddedGrid | Profile::Hy4 => true,
             _ => false,
         };
         let nearest =
@@ -749,7 +754,7 @@ impl ImageProcessor {
         decoder.read_image(&mut decoded).map_err(error)?;
         let (rgb, alpha) = if decoder.has_alpha() {
             let rgb = decoded.chunks_exact(4).flat_map(|pixel| pixel[..3].iter().copied()).collect();
-            let alpha = matches!(self.profile, Profile::Moonvit | Profile::PaddedGrid)
+            let alpha = matches!(self.profile, Profile::Moonvit | Profile::PaddedGrid | Profile::Hy4)
                 .then(|| decoded.chunks_exact(4).map(|pixel| pixel[3]).collect());
             (rgb, alpha)
         } else {
@@ -864,7 +869,7 @@ impl ImageProcessor {
             }
         }
         let alpha = transparent
-            .filter(|_| matches!(self.profile, Profile::Moonvit | Profile::PaddedGrid))
+            .filter(|_| matches!(self.profile, Profile::Moonvit | Profile::PaddedGrid | Profile::Hy4))
             .map(|transparent| {
                 indices.iter().map(|index| if *index == transparent { 0 } else { 255 }).collect()
             });
@@ -886,6 +891,7 @@ impl ImageProcessor {
             Profile::Radio => radio::geometry(self.limits, width, height),
             Profile::Glm => glm::geometry(self.limits, width, height),
             Profile::PaddedGrid => padded_grid::geometry(self.limits, width, height),
+            Profile::Hy4 => hy4::geometry(self.limits, width, height),
         }
     }
     pub fn resized_rgb(&self, image: &RgbImage) -> Result<(ImageGeometry, Vec<u8>)> {
@@ -900,6 +906,7 @@ impl ImageProcessor {
             Profile::Radio => Err("RADIO resizing produces float32 pixels; use process".into()),
             Profile::Glm => glm::resized_rgb(self.limits, image),
             Profile::PaddedGrid => Err("padded-grid preparation pads with values outside RGB8; use process".into()),
+            Profile::Hy4 => hy4::resized_rgb(self.limits, image),
         }
     }
     pub fn process(&self, images: &[RgbImage]) -> Result<ProcessedImages> {
@@ -919,6 +926,7 @@ impl ImageProcessor {
             Profile::Radio => radio::process(self.limits, images),
             Profile::Glm => glm::process(self.limits, images),
             Profile::PaddedGrid => padded_grid::process(self.limits, images),
+            Profile::Hy4 => hy4::process(self.limits, images),
         }
     }
     pub fn expand_prompt(
@@ -939,6 +947,7 @@ impl ImageProcessor {
             Profile::Radio => Err("RADIO image expansion requires its model contract".into()),
             Profile::Glm => Err("GLM image expansion requires its prepared layout".into()),
             Profile::PaddedGrid => Err("padded-grid image expansion requires its prepared layout".into()),
+            Profile::Hy4 => Err("Hy4 image expansion requires its prepared layout".into()),
         }
     }
 }

@@ -28,7 +28,7 @@ pub(crate) fn tensor_layout(
             "vision_pixel_values",
         ) => (Float32, patches * 588),
         (ImageLayoutKind::Bracketed, "vision_pixel_values") => (Float32, patches * 1176),
-        (ImageLayoutKind::Radio, "vision_pixel_values") => (Float32, patches * 768),
+        (ImageLayoutKind::Radio | ImageLayoutKind::Hy4, "vision_pixel_values") => (Float32, patches * 768),
         (ImageLayoutKind::Glm, "vision_pixel_values") => (Float32, patches * 1176),
         (ImageLayoutKind::ClassToken, "vision_pixel_values") => (Float32, patches * 1200),
         // One class-token row precedes each image's patch positions.
@@ -51,7 +51,8 @@ pub(crate) fn tensor_layout(
             | ImageLayoutKind::Moonvit
             | ImageLayoutKind::Step
             | ImageLayoutKind::Radio
-            | ImageLayoutKind::ClassToken,
+            | ImageLayoutKind::ClassToken
+            | ImageLayoutKind::Hy4,
             "vision_interpolation_indices",
         ) => (Int64, patches * 4),
         (
@@ -59,7 +60,8 @@ pub(crate) fn tensor_layout(
             | ImageLayoutKind::Moonvit
             | ImageLayoutKind::Step
             | ImageLayoutKind::Radio
-            | ImageLayoutKind::ClassToken,
+            | ImageLayoutKind::ClassToken
+            | ImageLayoutKind::Hy4,
             "vision_interpolation_weights",
         ) => (Float32, patches * 4),
         (ImageLayoutKind::Mimo, "vision_column_indices" | "vision_row_indices") => {
@@ -92,7 +94,7 @@ pub(crate) fn prepare(
     match config.contract.frontend.image_layout
         .ok_or("image layout is not prepared")? {
         ImageLayoutKind::Bracketed => bracketed(config, handle, images, image, destination_feature_offset),
-        ImageLayoutKind::Qwen | ImageLayoutKind::Glm => qwen(config, handle, images, image, destination_feature_offset),
+        ImageLayoutKind::Qwen | ImageLayoutKind::Glm | ImageLayoutKind::Hy4 => qwen(config, handle, images, image, destination_feature_offset),
         ImageLayoutKind::Mimo => mimo(config, handle, images, image, destination_feature_offset),
         ImageLayoutKind::Deepseek | ImageLayoutKind::DeepseekRowMajor => deepseek(config, handle, images, image, destination_feature_offset),
         ImageLayoutKind::Moonvit | ImageLayoutKind::Radio => spatial_merge(config, handle, images, image, destination_feature_offset),
@@ -113,7 +115,7 @@ fn qwen(
         Some(ImageLayoutKind::Moonvit | ImageLayoutKind::Step)
     ) {
         588
-    } else if config.contract.frontend.image_layout == Some(ImageLayoutKind::Radio) {
+    } else if matches!(config.contract.frontend.image_layout, Some(ImageLayoutKind::Radio | ImageLayoutKind::Hy4)) {
         768
     } else if config.contract.frontend.image_layout == Some(ImageLayoutKind::Glm) {
         1176

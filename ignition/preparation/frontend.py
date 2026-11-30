@@ -95,6 +95,52 @@ def image_settings(config, model, profile, qwen_model_type="qwen4_exp"):
     The Qwen profile serves two checkpoint families with one processor; ``qwen_model_type``
     is the ``model_type`` the preparing recipe requires of its checkpoint.
     """
+    if profile == "hy4":
+        _expected(config, {"processor_class": "HYV4FlashProcessor"}, "Hy4 processor")
+        image = config["image_processor"]
+        _expected(
+            image,
+            {
+                "image_processor_type": "HYV4VLImageProcessor",
+                "patch_size": 16,
+                "merge_size": 2,
+                "min_pixels": 4096,
+                "max_pixels": 4194304,
+                "image_mean": [0.5, 0.5, 0.5],
+                "image_std": [0.5, 0.5, 0.5],
+            },
+            "Hy4 image processor",
+        )
+        _expected(
+            model,
+            {
+                "model_type": "hy_v4_flash",
+                "image_token_id": 120120,
+                "image_newline_token_id": 120121,
+                "image_start_token_id": 120118,
+                "image_end_token_id": 120119,
+                "video_token_id": 120124,
+            },
+            "Hy4 model configuration",
+        )
+        _expected(
+            model["vision_config"],
+            {
+                "hidden_size": 1152,
+                "num_hidden_layers": 27,
+                "num_attention_heads": 16,
+                "intermediate_size": 4304,
+                "patch_size": 16,
+                "spatial_merge_size": 2,
+                "max_image_size": 2048,
+                "out_hidden_size": 3072,
+                "num_channels": 3,
+                "hidden_act": "gelu",
+                "interpolate_mode": "bilinear",
+            },
+            "Hy4 vision configuration",
+        )
+        return {"hy4": {}}
     if profile == "padded_grid":
         # Inkling 2 ships the processor in processor_config.json; `size` is the token cell, not a resize target.
         _expected(config, {"processor_class": "Inkling2Processor"}, "padded-grid processor")

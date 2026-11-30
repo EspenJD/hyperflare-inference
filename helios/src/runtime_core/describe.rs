@@ -448,6 +448,7 @@ pub(super) fn vision_json(
                 "min_pixels": c.min_pixels, "max_pixels": c.max_pixels}),
             Profile::Glm(_) => json!({"profile": "glm"}),
             Profile::PaddedGrid(_) => json!({"profile": "padded_grid"}),
+            Profile::Hy4(_) => json!({"profile": "hy4"}),
         }
     });
     json!({
