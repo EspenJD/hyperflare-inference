@@ -162,6 +162,51 @@ impl ToolDialect for ArgumentTags {
 }
 
 pub struct HyArgumentTags;
+impl HyArgumentTags {
+    fn parse_body(
+        body: &str,
+        tools: &[Value],
+        eos: bool,
+    ) -> Result<Option<Vec<(String, String)>>> {
+        let mut rest = body.trim();
+        if rest.is_empty() {
+            return if eos {
+                Err("incomplete Hy4 tool call".into())
+            } else {
+                Ok(Some(Vec::new()))
+            };
+        }
+        let mut calls = Vec::new();
+        while !rest.is_empty() {
+            let (call_body, tail, call_eos) =
+                if let Some(inner) = rest.strip_prefix("<tool_call:opensource>") {
+                    if let Some((call_body, tail)) = inner.split_once("</tool_call:opensource>") {
+                        (call_body, tail.trim_start(), false)
+                    } else if eos {
+                        (inner, "", true)
+                    } else {
+                        return Ok(None);
+                    }
+                } else if let Some((call_body, tail)) = rest.split_once("</tool_call:opensource>") {
+                    (call_body, tail.trim_start(), false)
+                } else {
+                    (rest, "", eos)
+                };
+            let Some(call) = parse_tagged_call(
+                call_body,
+                tools,
+                HY_ARGUMENT_MARKERS,
+                "Hy4",
+                eos || call_eos,
+            )? else {
+                return Ok(None);
+            };
+            calls.push(call);
+            rest = tail;
+        }
+        Ok(Some(calls))
+    }
+}
 impl ToolDialect for HyArgumentTags {
     const NAME: &'static str = "Hy4";
     const TRIM_NEWLINES: bool = false;
@@ -174,29 +219,10 @@ impl ToolDialect for HyArgumentTags {
         Self::parse_candidate(body, tools)?.ok_or_else(|| "incomplete JSON argument".into())
     }
     fn parse_candidate(body: &str, tools: &[Value]) -> Result<Option<Vec<(String, String)>>> {
-        let mut rest = body.trim();
-        if rest.is_empty() {
-            return Ok(Some(Vec::new()));
-        }
-        let mut calls = Vec::new();
-        while !rest.is_empty() {
-            let (call_body, tail) = if let Some(inner) = rest.strip_prefix("<tool_call:opensource>") {
-                let Some((call_body, tail)) = inner.split_once("</tool_call:opensource>") else {
-                    return Ok(None);
-                };
-                (call_body, tail.trim_start())
-            } else if let Some((call_body, tail)) = rest.split_once("</tool_call:opensource>") {
-                (call_body, tail.trim_start())
-            } else {
-                (rest, "")
-            };
-            let Some(call) = parse_tagged_call(call_body, tools, HY_ARGUMENT_MARKERS, "Hy4", false)? else {
-                return Ok(None);
-            };
-            calls.push(call);
-            rest = tail;
-        }
-        Ok(Some(calls))
+        Self::parse_body(body, tools, false)
+    }
+    fn parse_eos(body: &str, tools: &[Value]) -> Result<Vec<(String, String)>> {
+        Self::parse_body(body, tools, true)?.ok_or_else(|| "incomplete Hy4 tool call".into())
     }
 }
 
