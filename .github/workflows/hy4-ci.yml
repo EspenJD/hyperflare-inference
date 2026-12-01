@@ -2,9 +2,9 @@ name: Hy4-flash Linux CI
 
 on:
   push:
-    branches: [hy4-flash]
+    branches: [main, hy4-flash]
   pull_request:
-    branches: [hy4-flash]
+    branches: [main, hy4-flash]
   workflow_dispatch:
 
 permissions:

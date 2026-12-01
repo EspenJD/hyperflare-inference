@@ -12,6 +12,32 @@ as DGX Spark go further, while keeping generation responsive.
 This is a research prototype, and is made available via open-source to enable
 technical collaboration and collect early feedback.
 
+## Hy4-flash EXL3 5.66bpw + Vision (SM120 Wave 10 Fork)
+
+This fork extends HyperFlare `v0.5.0` (Helios) with full support for [`EspenJD/Hy4-flash-EXL3-5.66bpw`](https://huggingface.co/EspenJD/Hy4-flash-EXL3-5.66bpw) (220B MoE + Engram + DFly2 5-draft speculation + lossless BF16 Vision across 2× 96 GiB Blackwell GPUs):
+
+- Native Rust 2×2 Vision image preprocessing + 3D M-RoPE (`HY4_IMAGE_PREPARATION` / `HY4_IMAGE_LAYOUT`)
+- `<think:opensource>` reasoning parser and `<tool_calls:opensource>` argument-tag parser (`parse_eos`, strict tool grammar, 37-char tool IDs)
+- Paired with [`EspenJD/hyperflare-recipes`](https://github.com/EspenJD/hyperflare-recipes) (`main`) and [`EspenJD/exllamav3`](https://github.com/EspenJD/exllamav3) (`main`, SM120 Waves 1–10 CUDA kernels)
+
+### Build `flare`
+
+```sh
+# Option A: Docker image (pure Rust, ~167 MB runtime image)
+docker build -t hyperflare:hy4 .
+
+# Option B: Native Linux binary (Ubuntu 24.04)
+sudo apt-get install -y build-essential cmake ninja-build nasm pkg-config protobuf-compiler libssl-dev liburing-dev
+cargo build --locked --release --manifest-path flare-cli/Cargo.toml --bin flare
+```
+
+Export the runtime core with [`EspenJD/hyperflare-recipes`](https://github.com/EspenJD/hyperflare-recipes), then serve:
+
+```sh
+flare run ~/.cache/flare/cores/models/hy4/<version> \
+  --offline --gpus 0,1 --host 0.0.0.0 --port 8445 --scheduler-policy srpt
+```
+
 The design rests on a few principles:
 
 - **Embrace the standard PyTorch ecosystem at build time; serve from Rust.**
