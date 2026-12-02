@@ -20,6 +20,9 @@ This fork extends HyperFlare `v0.5.0` (Helios) with full support for [`EspenJD/H
 - `<think:opensource>` reasoning parser and `<tool_calls:opensource>` argument-tag parser (`parse_eos`, strict tool grammar, 37-char tool IDs)
 - Paired with [`EspenJD/hyperflare-recipes`](https://github.com/EspenJD/hyperflare-recipes) (`main`) and [`EspenJD/exllamav3`](https://github.com/EspenJD/exllamav3) (`main`, SM120 Waves 1–10 CUDA kernels)
 
+> [!TIP]
+> **Pre-exported runtime core + bundled `flare` binary:** For 2× 96 GiB SM120 GPUs, download [`EspenJD/Hy4-flash-EXL3-5.66bpw-FLARE`](https://huggingface.co/EspenJD/Hy4-flash-EXL3-5.66bpw-FLARE) (`--revision gb202-tp2`) to run immediately with zero Rust/Python/CUDA build.
+
 ### Build `flare`
 
 ```sh
